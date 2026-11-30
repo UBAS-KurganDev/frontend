@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { isAxiosError } from 'axios';
 import { readQueryCookie, saveQueryCookie, clearQueryCookie } from '../../lib/query-cookie';
+import { clearQueryFromUrl, readQueryFromUrl } from '../../lib/query-id';
 import { RouteNotifications } from '../../components/RouteNotifications/RouteNotifications';
+import { TelegramNotifications } from '../../components/TelegramNotifications/TelegramNotifications';
 import { CityAutocomplete } from '../../components/CityAutocomplete/CityAutocomplete';
 import type { CityOption } from '../../types/city';
 import { RouteCard } from '../../components/RouteCard/RouteCard';
@@ -22,7 +24,7 @@ import { DatePicker } from '../../components/DatePicker/DatePicker';
 import { RouteDetails } from '../../components/RouteDetails/RouteDetails';
 
 export const SearchPage: React.FC = () => {
-  const [initialQueryId] = useState(readQueryCookie);
+  const [initialQueryId] = useState(() => readQueryFromUrl() ?? readQueryCookie());
   const [watchNotifications, setWatchNotifications] = useState(false);
   const [queryId, setQueryId] = useState<string | null>(initialQueryId);
   const [origin, setOrigin] = useState<CityOption | null>(null);
@@ -106,6 +108,7 @@ export const SearchPage: React.FC = () => {
     requestRef.current?.abort();
     requestRef.current = null;
     clearQueryCookie();
+    clearQueryFromUrl();
     setWatchNotifications(false);
     setQueryId(null);
     setLoading(false);
@@ -192,9 +195,12 @@ export const SearchPage: React.FC = () => {
       {(queryId || loading) && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           {queryId && <p className="break-all text-sm text-muted-foreground">Запрос № {queryId}</p>}
-          <Button type="button" variant="outline" onClick={handleNewSearch}>
-            Новый поиск
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {queryId && !error && <TelegramNotifications key={queryId} queryId={queryId} />}
+            <Button type="button" variant="outline" onClick={handleNewSearch}>
+              Новый поиск
+            </Button>
+          </div>
         </div>
       )}
 

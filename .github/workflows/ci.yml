@@ -106,6 +106,7 @@ jobs:
         shell: bash
         env:
           IAM_TOKEN: ${{ steps.yc_auth.outputs.iam_token }}
+          VITE_TELEGRAM_BOT_USERNAME: ${{ vars.UBAS_TELEGRAM_BOT_USERNAME }}
         run: |
           set -euo pipefail
           immutable_image="${YC_REGISTRY}/${YC_REGISTRY_ID}/ubas-frontend:${GITHUB_SHA}"
@@ -119,6 +120,7 @@ jobs:
           docker build \
             --pull \
             --build-arg VITE_API_URL= \
+            --build-arg VITE_TELEGRAM_BOT_USERNAME \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --tag "${immutable_image}" \

@@ -1,6 +1,7 @@
+import { isQueryId } from './query-id';
+
 const COOKIE_NAME = 'ubas_query_id';
 const MAX_AGE = 7 * 24 * 60 * 60;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function readQueryCookie(): string | null {
   const entry = document.cookie
@@ -10,7 +11,7 @@ export function readQueryCookie(): string | null {
   if (!entry) return null;
   try {
     const value = decodeURIComponent(entry.slice(COOKIE_NAME.length + 1));
-    return UUID.test(value) ? value : null;
+    return isQueryId(value) ? value : null;
   } catch {
     return null;
   }

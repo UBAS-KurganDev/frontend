@@ -271,6 +271,11 @@ same-origin `/api/v1`. Контейнер слушает только host loopb
 Yandex Cloud через OIDC без постоянных ключей. Схема и первичная установка
 описаны в `docs/deployment.md`.
 
+`VITE_TELEGRAM_BOT_USERNAME` содержит публичное имя Telegram-бота. Без имени
+кнопка Telegram скрывается. Production-сборка получает имя из переменной
+`UBAS_TELEGRAM_BOT_USERNAME` в GitHub Actions. Ссылки из Telegram открывают
+существующий поиск через `?query_id=<uuid>` с приоритетом перед cookie.
+
 ## Проверки
 
 | Команда                                   | Назначение                                                 |

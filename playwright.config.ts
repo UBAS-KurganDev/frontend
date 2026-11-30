@@ -26,7 +26,7 @@ export default defineConfig({
   webServer: {
     command: 'npm start -- --host 127.0.0.1 --port 4173 --strictPort',
     url: 'http://127.0.0.1:4173',
-    env: { VITE_API_URL: '' },
+    env: { VITE_API_URL: '', VITE_TELEGRAM_BOT_USERNAME: 'ubas_test_bot' },
     reuseExistingServer: false,
   },
 });
