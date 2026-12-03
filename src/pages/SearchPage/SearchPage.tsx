@@ -1,19 +1,16 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { isAxiosError } from 'axios';
-import { readQueryCookie, saveQueryCookie, clearQueryCookie } from '../../lib/query-cookie';
-import { clearQueryFromUrl, readQueryFromUrl } from '../../lib/query-id';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { RouteNotifications } from '../../components/RouteNotifications/RouteNotifications';
 import { TelegramNotifications } from '../../components/TelegramNotifications/TelegramNotifications';
 import { CityAutocomplete } from '../../components/CityAutocomplete/CityAutocomplete';
 import type { CityOption } from '../../types/city';
 import { RouteCard } from '../../components/RouteCard/RouteCard';
 import { WarningList } from '../../components/WarningList/WarningList';
-import { createRoute, waitForRouteResult } from '../../api/route';
-import type { PlanResult } from '../../api/models';
+import { createRoute } from '../../api/route';
 import type { FlightRoute } from '../../types/route';
 import { getApiErrorMessage } from '../../api/errors';
 import { mapRankedRouteToFlightRoute } from '../../adapters/route';
-import { cityRepository } from '../../services/city-repository';
+import { useRouteSearches } from '../../hooks/useRouteSearches';
+import { SearchTabs } from '../../components/SearchTabs/SearchTabs';
 import { ArrowLeftRight, LoaderCircle, PlaneTakeoff, Search, SearchX } from 'lucide-react';
 import { format } from 'date-fns';
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert';
@@ -23,138 +20,89 @@ import { WaitingGame } from '../../components/WaitingGame/WaitingGame';
 import { DatePicker } from '../../components/DatePicker/DatePicker';
 import { RouteDetails } from '../../components/RouteDetails/RouteDetails';
 
+const statusText = {
+  checking: 'Проверяем статус запроса...',
+  queued: 'Запрос в очереди на обработку...',
+  running: 'Запрос в обработке. Идёт поиск предложений...',
+  completed: 'Загрузка результатов...',
+  failed: 'Поиск завершился ошибкой.',
+  unavailable: 'Проверяем статус запроса...',
+};
+
 export const SearchPage: React.FC = () => {
-  const [initialQueryId] = useState(() => readQueryFromUrl() ?? readQueryCookie());
-  const [watchNotifications, setWatchNotifications] = useState(false);
-  const [queryId, setQueryId] = useState<string | null>(initialQueryId);
+  const { queryId, searches, selectSearch, addSearch, retrySearch } = useRouteSearches();
   const [origin, setOrigin] = useState<CityOption | null>(null);
   const [destination, setDestination] = useState<CityOption | null>(null);
   const [dateFrom, setDateFrom] = useState(() => format(new Date(), 'yyyy-MM-dd'));
   const [dateTo, setDateTo] = useState(() => format(new Date(), 'yyyy-MM-dd'));
-  const [loading, setLoading] = useState(!!initialQueryId);
-  const [statusText, setStatusText] = useState('');
-  const [result, setResult] = useState<PlanResult | null>(null);
-  const [cityNames, setCityNames] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [error, setError] = useState<string | null>(null);
-  const [selectedRoute, setSelectedRoute] = useState<FlightRoute | null>(null);
-  const requestRef = useRef<AbortController | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ queryId: string | null; route: FlightRoute } | null>(
+    null,
+  );
+  const submissionRef = useRef<AbortController | null>(null);
   const selectionTriggerRef = useRef<HTMLElement | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
-  const routes = result?.routes.map((route) => mapRankedRouteToFlightRoute(route, cityNames)) ?? [];
+
+  const search = searches.find((entry) => entry.id === queryId);
+  const { result, criteria } = search ?? {};
+  const error = queryId ? search?.error : formError;
+  const loading = queryId ? !result && !error : submitting;
+  const routes =
+    result?.routes.map((route) => mapRankedRouteToFlightRoute(route, search?.cityNames)) ?? [];
+  const completedQueryIds = useMemo(
+    () =>
+      searches.filter((entry) => entry.notify && entry.result?.routes.length).map(({ id }) => id),
+    [searches],
+  );
+  const hasPendingSearch =
+    submitting ||
+    searches.some(
+      ({ error, result, status }) =>
+        !error && !result && (status === 'queued' || status === 'running'),
+    );
+
+  useEffect(() => () => submissionRef.current?.abort(), []);
+  useEffect(() => setSelection(null), [queryId]);
 
   const handleSwap = () => {
     setOrigin(destination);
     setDestination(origin);
   };
 
-  const loadQuery = useCallback(async (id: string, signal: AbortSignal) => {
-    try {
-      const response = await waitForRouteResult(id, {
-        signal,
-        onStatus: ({ status }) => {
-          if (signal.aborted) return;
-          if (status === 'queued' || status === 'running') setWatchNotifications(true);
-          setStatusText(
-            {
-              queued: 'Запрос в очереди на обработку...',
-              running: 'Запрос в обработке. Идёт поиск предложений...',
-              completed: 'Загрузка результатов...',
-              failed: 'Поиск завершился ошибкой.',
-            }[status],
-          );
-        },
-      });
-      if (signal.aborted) return;
-      const cityCodes = response.result.routes.flatMap(({ route }) =>
-        route.tickets.flatMap((ticket) =>
-          ticket.segments.flatMap((segment) => [
-            segment.origin.city_code,
-            segment.destination.city_code,
-          ]),
-        ),
-      );
-      // City labels are optional enrichment: a directory failure must not hide valid flights.
-      const cities = cityCodes.length
-        ? await cityRepository.getByCodes([...new Set(cityCodes)], { signal }).catch(() => [])
-        : [];
-      if (!signal.aborted) {
-        setCityNames(new Map(cities.map((city) => [city.cityCode, city.cityName])));
-        setResult(response.result);
-      }
-    } catch (err: unknown) {
-      if (!signal.aborted) {
-        setError(
-          isAxiosError(err) && [404, 410].includes(err.response?.status ?? 0)
-            ? 'Сохранённый запрос больше недоступен. Начните новый поиск.'
-            : getApiErrorMessage(err),
-        );
-      }
-    } finally {
-      if (!signal.aborted) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (initialQueryId) {
-      const controller = new AbortController();
-      requestRef.current = controller;
-      setStatusText('Восстанавливаем сохранённый запрос...');
-      void loadQuery(initialQueryId, controller.signal);
-    }
-    return () => requestRef.current?.abort();
-  }, [initialQueryId, loadQuery]);
-
-  const handleNewSearch = () => {
-    requestRef.current?.abort();
-    requestRef.current = null;
-    clearQueryCookie();
-    clearQueryFromUrl();
-    setWatchNotifications(false);
-    setQueryId(null);
-    setLoading(false);
-    setResult(null);
-    setCityNames(new Map());
-    setError(null);
-    setStatusText('');
-    setSelectedRoute(null);
-    selectionTriggerRef.current = null;
+  const handleSelect = (id: string | null) => {
+    setSelection(null);
+    selectSearch(id);
   };
 
-  const handleRetry = () => {
-    if (!queryId) return;
-    requestRef.current?.abort();
-    const controller = new AbortController();
-    requestRef.current = controller;
-    setLoading(true);
-    setError(null);
-    setStatusText('Проверяем статус запроса...');
-    void loadQuery(queryId, controller.signal);
+  const handleNewSearch = () => {
+    submissionRef.current?.abort();
+    submissionRef.current = null;
+    setSubmitting(false);
+    setFormError(null);
+    handleSelect(null);
   };
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading || queryId) return;
+    if (submissionRef.current || queryId) return;
     if (!origin || !destination) {
-      setError('Пожалуйста, выберите город отправления и назначения из списка.');
+      setFormError('Пожалуйста, выберите город отправления и назначения из списка.');
       return;
     }
     if (!dateFrom || !dateTo || dateFrom > dateTo) {
-      setError('Дата начала поиска должна быть не позже даты окончания.');
+      setFormError('Дата начала поиска должна быть не позже даты окончания.');
       return;
     }
 
-    requestRef.current?.abort();
     const controller = new AbortController();
-    requestRef.current = controller;
+    submissionRef.current = controller;
     const { signal } = controller;
-    setWatchNotifications(true);
-    setLoading(true);
-    setError(null);
-    setResult(null);
-    setStatusText('Создание задачи поиска...');
+    setSubmitting(true);
+    setFormError(null);
 
     try {
-      const { query_id } = await createRoute(
+      const response = await createRoute(
         {
           origin: origin.cityCode,
           destination: destination.cityCode,
@@ -163,17 +111,14 @@ export const SearchPage: React.FC = () => {
         },
         { signal },
       );
-      if (signal.aborted) return;
-      saveQueryCookie(query_id);
-      setQueryId(query_id);
-      await loadQuery(query_id, signal);
-    } catch (err: unknown) {
-      if (!signal.aborted) {
-        setError(getApiErrorMessage(err));
-        setWatchNotifications(false);
-      }
+      if (!signal.aborted) addSearch(response, { origin, destination, dateFrom, dateTo });
+    } catch (error: unknown) {
+      if (!signal.aborted) setFormError(getApiErrorMessage(error));
     } finally {
-      if (!signal.aborted) setLoading(false);
+      if (!signal.aborted) {
+        submissionRef.current = null;
+        setSubmitting(false);
+      }
     }
   };
 
@@ -192,100 +137,113 @@ export const SearchPage: React.FC = () => {
         </div>
       </header>
 
-      {(queryId || loading) && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {queryId && <p className="break-all text-sm text-muted-foreground">Запрос № {queryId}</p>}
-          <div className="flex flex-wrap gap-2">
-            {queryId && !error && <TelegramNotifications key={queryId} queryId={queryId} />}
-            <Button type="button" variant="outline" onClick={handleNewSearch}>
-              Новый поиск
-            </Button>
+      {(searches.length > 0 || submitting) && (
+        <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+          <Button
+            type="button"
+            variant={queryId ? 'outline' : 'secondary'}
+            onClick={handleNewSearch}
+          >
+            Новый поиск
+          </Button>
+          <div className="w-full min-w-0 sm:flex-1">
+            <SearchTabs searches={searches} queryId={queryId} onSelect={handleSelect} />
           </div>
         </div>
       )}
 
-      <Card className="py-0">
-        <CardContent className="p-5 sm:p-7">
-          <form className="space-y-6" onSubmit={handleSearch}>
-            <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-              <CityAutocomplete
-                label="Откуда"
-                value={origin}
-                onChange={setOrigin}
-                placeholder="Город или код города (например, MOW)"
-                disabled={loading || !!queryId}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                className="size-11 justify-self-center md:mb-0"
-                onClick={handleSwap}
-                title="Поменять местами"
-                aria-label="Поменять местами"
-                disabled={loading || !!queryId}
-              >
-                <ArrowLeftRight className="rotate-90 md:rotate-0" aria-hidden="true" />
-              </Button>
-              <CityAutocomplete
-                label="Куда"
-                value={destination}
-                onChange={setDestination}
-                placeholder="Город или код города (например, TYO)"
-                disabled={loading || !!queryId}
-              />
-            </div>
+      {queryId && !error && (
+        <div className="flex justify-end empty:hidden">
+          <TelegramNotifications key={queryId} queryId={queryId} />
+        </div>
+      )}
 
-            <div className="space-y-2">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <DatePicker
-                  label="Дата с"
-                  value={dateFrom}
-                  onChange={(date) => {
-                    setDateFrom(date);
-                    if (date > dateTo) setDateTo(date);
-                  }}
+      {(!queryId || criteria) && (
+        <Card className="py-0">
+          <CardContent className="p-5 sm:p-7">
+            <form className="space-y-6" onSubmit={handleSearch}>
+              <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+                <CityAutocomplete
+                  label="Откуда"
+                  value={criteria?.origin ?? origin}
+                  onChange={setOrigin}
+                  placeholder="Город или код города (например, MOW)"
                   disabled={loading || !!queryId}
                 />
-                <DatePicker
-                  label="Дата по"
-                  value={dateTo}
-                  onChange={setDateTo}
-                  minDate={dateFrom}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="size-11 justify-self-center md:mb-0"
+                  onClick={handleSwap}
+                  title="Поменять местами"
+                  aria-label="Поменять местами"
+                  disabled={loading || !!queryId}
+                >
+                  <ArrowLeftRight className="rotate-90 md:rotate-0" aria-hidden="true" />
+                </Button>
+                <CityAutocomplete
+                  label="Куда"
+                  value={criteria?.destination ?? destination}
+                  onChange={setDestination}
+                  placeholder="Город или код города (например, TYO)"
                   disabled={loading || !!queryId}
                 />
               </div>
-              <p className="text-xs text-muted-foreground">Диапазон дат вылета</p>
-            </div>
 
-            <Button type="submit" size="lg" className="h-11 w-full" disabled={loading || !!queryId}>
-              {loading ? (
-                <LoaderCircle className="animate-spin" aria-hidden="true" />
-              ) : (
-                <Search aria-hidden="true" />
-              )}
-              {loading ? 'Поиск...' : 'Найти билеты'}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
+              <div className="space-y-2">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <DatePicker
+                    label="Дата с"
+                    value={criteria?.dateFrom ?? dateFrom}
+                    onChange={(date) => {
+                      setDateFrom(date);
+                      if (date > dateTo) setDateTo(date);
+                    }}
+                    disabled={loading || !!queryId}
+                  />
+                  <DatePicker
+                    label="Дата по"
+                    value={criteria?.dateTo ?? dateTo}
+                    onChange={setDateTo}
+                    minDate={dateFrom}
+                    disabled={loading || !!queryId}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">Диапазон дат вылета</p>
+              </div>
+
+              <Button
+                type="submit"
+                size="lg"
+                className="h-11 w-full"
+                disabled={loading || !!queryId}
+              >
+                {loading ? (
+                  <LoaderCircle className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Search aria-hidden="true" />
+                )}
+                {loading ? 'Поиск...' : 'Найти билеты'}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      )}
 
       {loading && (
         <section className="space-y-4" aria-label="Поиск маршрутов" aria-busy="true">
           <Alert role="status">
             <LoaderCircle className="size-4 animate-spin" />
             <AlertTitle>Ищем подходящие маршруты</AlertTitle>
-            <AlertDescription>{statusText}</AlertDescription>
+            <AlertDescription>
+              {queryId ? statusText[search?.status ?? 'checking'] : 'Создание задачи поиска...'}
+            </AlertDescription>
           </Alert>
         </section>
       )}
 
-      {watchNotifications && (
-        <RouteNotifications
-          searching={loading}
-          completedQueryId={!loading && !error && result?.routes.length ? queryId : null}
-        />
-      )}
+      <RouteNotifications searching={hasPendingSearch} completedQueryIds={completedQueryIds} />
 
       {error && (
         <Alert variant="destructive">
@@ -295,7 +253,7 @@ export const SearchPage: React.FC = () => {
               <p key={index}>{line}</p>
             ))}
             {queryId && (
-              <Button type="button" variant="outline" onClick={handleRetry}>
+              <Button type="button" variant="outline" onClick={() => retrySearch(queryId)}>
                 Повторить загрузку
               </Button>
             )}
@@ -340,7 +298,7 @@ export const SearchPage: React.FC = () => {
                   route={route}
                   onSelect={() => {
                     selectionTriggerRef.current = document.activeElement as HTMLElement;
-                    setSelectedRoute(route);
+                    setSelection({ queryId, route });
                   }}
                 />
               ))}
@@ -362,8 +320,8 @@ export const SearchPage: React.FC = () => {
       </div>
 
       <RouteDetails
-        route={selectedRoute}
-        onClose={() => setSelectedRoute(null)}
+        route={selection?.queryId === queryId ? selection.route : null}
+        onClose={() => setSelection(null)}
         returnFocus={selectionTriggerRef.current}
       />
     </main>

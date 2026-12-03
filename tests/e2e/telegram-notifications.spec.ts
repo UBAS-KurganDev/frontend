@@ -52,8 +52,13 @@ test('opens the order from the Telegram link even with a different search cookie
 
   await page.goto(`/?ref=telegram&query_id=${queryId}`);
   await expect(page.getByRole('heading', { name: 'Найденные маршруты (1)' })).toBeVisible();
+  await expect(page).toHaveURL(`/${queryId}?ref=telegram`);
   expect(paths).toEqual(
-    new Set([`/api/v1/queries/${queryId}`, `/api/v1/queries/${queryId}/result`]),
+    new Set([
+      `/api/v1/queries/${queryId}`,
+      `/api/v1/queries/${queryId}/result`,
+      `/api/v1/queries/${oldId}`,
+    ]),
   );
   await page.getByRole('button', { name: 'Новый поиск' }).click();
   await expect(page).toHaveURL(/\/\?ref=telegram$/);

@@ -8,17 +8,17 @@ function supportsNotifications() {
 
 export function RouteNotifications({
   searching,
-  completedQueryId,
+  completedQueryIds,
 }: {
   searching: boolean;
-  completedQueryId: string | null;
+  completedQueryIds: readonly string[];
 }) {
   const [permission, setPermission] = useState<NotificationPermission | null>(() =>
     supportsNotifications() ? Notification.permission : null,
   );
   const [requesting, setRequesting] = useState(false);
   const [requestFailed, setRequestFailed] = useState(false);
-  const notifiedQueryId = useRef<string | null>(null);
+  const notified = useRef(new Set<string>());
 
   useEffect(() => {
     if (!supportsNotifications()) return;
@@ -28,32 +28,37 @@ export function RouteNotifications({
   }, []);
 
   useEffect(() => {
-    if (permission !== 'granted' || !completedQueryId) return;
+    const pending = completedQueryIds.filter((id) => !notified.current.has(id));
+    if (permission !== 'granted' || !pending.length) return;
     let active = true;
 
-    async function notify(queryId: string) {
+    async function notify() {
       try {
         await navigator.serviceWorker.register('/route-notifications.js');
         const registration = await navigator.serviceWorker.ready;
-        if (!active || Notification.permission !== 'granted' || notifiedQueryId.current === queryId)
-          return;
+        if (!active || Notification.permission !== 'granted') return;
 
-        notifiedQueryId.current = queryId;
-        await registration.showNotification('Маршруты найдены', {
-          body: 'Результаты поиска готовы. Нажмите, чтобы вернуться на сайт.',
-          icon: '/favicon.svg',
-          tag: `ubas-route-${queryId}`,
-        });
+        await Promise.allSettled(
+          pending.map((queryId) => {
+            notified.current.add(queryId);
+            return registration.showNotification('Маршруты найдены', {
+              body: 'Результаты поиска готовы. Нажмите, чтобы открыть выдачу.',
+              icon: '/favicon.svg',
+              tag: `ubas-route-${queryId}`,
+              data: { queryId },
+            });
+          }),
+        );
       } catch {
         // Notification availability must not affect the completed search.
       }
     }
 
-    void notify(completedQueryId);
+    void notify();
     return () => {
       active = false;
     };
-  }, [completedQueryId, permission]);
+  }, [completedQueryIds, permission]);
 
   async function enable() {
     setRequesting(true);

@@ -1,7 +1,6 @@
 import { isQueryId } from './query-id';
 
 const COOKIE_NAME = 'ubas_query_id';
-const MAX_AGE = 7 * 24 * 60 * 60;
 
 export function readQueryCookie(): string | null {
   const entry = document.cookie
@@ -17,15 +16,7 @@ export function readQueryCookie(): string | null {
   }
 }
 
-function writeCookie(value: string, maxAge: number) {
-  const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-  document.cookie = `${COOKIE_NAME}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAge}; SameSite=Lax${secure}`;
-}
-
-export function saveQueryCookie(queryId: string): void {
-  writeCookie(queryId, MAX_AGE);
-}
-
 export function clearQueryCookie(): void {
-  writeCookie('', 0);
+  const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+  document.cookie = `${COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
 }

@@ -118,9 +118,11 @@ test('plays while polling and keeps the party when results arrive', async ({ pag
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
-  expect(
-    await game.locator('html').evaluate((element) => element.scrollWidth <= window.innerWidth),
-  ).toBe(true);
+  await expect
+    .poll(() =>
+      game.locator('html').evaluate((element) => element.scrollWidth <= window.innerWidth),
+    )
+    .toBe(true);
   await page.locator('iframe[title="Игра 2048"]').scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('waiting-2048.png'), fullPage: true });
   await focusArea.focus();

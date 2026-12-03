@@ -1,6 +1,95 @@
 import { expect, test } from '@playwright/test';
 import { queryId, queryResult, queryStatus } from '../../src/api/__tests__/fixtures';
 
+test('tracks multiple searches while switching tabs and reopens them by UUID', async ({
+  context,
+  page,
+}) => {
+  await context.grantPermissions(['notifications']);
+  const secondId = '516a021d-f8f2-4c33-9326-3f281665f680';
+  let firstComplete = false;
+  let submissions = 0;
+  let firstResultRequests = 0;
+  await page.route('**/api/v1/queries', (route) => {
+    submissions += 1;
+    return route.fulfill({
+      status: 202,
+      json: { query_id: submissions === 1 ? queryId : secondId, status: 'queued', reused: false },
+    });
+  });
+  await page.route(`**/api/v1/queries/${queryId}`, (route) =>
+    route.fulfill({
+      json: {
+        ...queryStatus,
+        status: firstComplete ? 'completed' : 'running',
+        result_available: firstComplete,
+      },
+    }),
+  );
+  await page.route(`**/api/v1/queries/${queryId}/result`, (route) => {
+    firstResultRequests += 1;
+    return route.fulfill({ json: queryResult });
+  });
+  await page.route(`**/api/v1/queries/${secondId}`, (route) =>
+    route.fulfill({ json: { ...queryStatus, query_id: secondId } }),
+  );
+
+  await page.goto('/');
+  const origin = page.getByRole('combobox', { name: 'Откуда', exact: true });
+  const destination = page.getByRole('combobox', { name: 'Куда', exact: true });
+  const submit = page.getByRole('button', { name: 'Найти билеты' });
+  await origin.fill('Москва');
+  await page.getByRole('option', { name: /Москва/ }).click();
+  await destination.fill('Токио');
+  await page.getByRole('option', { name: /Токио/ }).click();
+  await submit.click();
+  await expect(page).toHaveURL(`/${queryId}`);
+
+  const tabs = page.getByRole('navigation', { name: 'Запросы поиска' });
+  const first = tabs.getByRole('link', { name: /Москва → Токио/ });
+  const second = tabs.getByRole('link', { name: /Москва → Лондон/ });
+  await expect(first).toContainText('В работе');
+  await page.getByRole('button', { name: 'Новый поиск' }).click();
+  await expect(page).toHaveURL('/');
+  await destination.fill('Лондон');
+  await page.getByRole('option', { name: /Лондон/ }).click();
+  await submit.click();
+  await expect(page).toHaveURL(`/${secondId}`);
+  await expect(second).toContainText('В очереди');
+
+  firstComplete = true;
+  await expect(first).toContainText('Готово');
+  await expect(second).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'Найденные маршруты (1)' })).toBeHidden();
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const worker = await navigator.serviceWorker.getRegistration();
+        return (await worker?.getNotifications())?.map(({ tag }) => tag) ?? [];
+      }),
+    )
+    .toEqual([`ubas-route-${queryId}`]);
+
+  await first.click();
+  await expect(page).toHaveURL(`/${queryId}`);
+  await expect(page.getByRole('heading', { name: 'Найденные маршруты (1)' })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(`/${secondId}`);
+  await expect(second).toHaveAttribute('aria-current', 'page');
+  await page.goForward();
+  await expect(page).toHaveURL(`/${queryId}`);
+  expect(firstResultRequests).toBe(1);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Найденные маршруты (1)' })).toBeVisible();
+  await expect(first).toHaveAttribute('aria-current', 'page');
+  await expect(second).toContainText('В очереди');
+  expect(submissions).toBe(2);
+  expect(firstResultRequests).toBe(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+});
+
 test('shows a system notification after the open tab loads routes', async ({ context, page }) => {
   await context.grantPermissions(['notifications']);
   await page.addInitScript(() => {

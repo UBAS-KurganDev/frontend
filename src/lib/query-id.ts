@@ -6,14 +6,18 @@ export function isQueryId(value: string | null): value is string {
 }
 
 export function readQueryFromUrl(): string | null {
-  const value = new URLSearchParams(window.location.search).get(QUERY_PARAM);
-  return isQueryId(value) ? value : null;
+  const { pathname, search } = window.location;
+  const pathId = pathname.slice(1).replace(/\/$/, '');
+  if (isQueryId(pathId)) return pathId.toLowerCase();
+  const legacyId = new URLSearchParams(search).get(QUERY_PARAM);
+  return isQueryId(legacyId) ? legacyId.toLowerCase() : null;
 }
 
-export function clearQueryFromUrl(): void {
+export function writeQueryToUrl(queryId: string | null, replace = false): void {
   const url = new URL(window.location.href);
-  if (url.searchParams.has(QUERY_PARAM)) {
-    url.searchParams.delete(QUERY_PARAM);
-    window.history.replaceState(window.history.state, '', url);
-  }
+  url.pathname = queryId ? `/${queryId}` : '/';
+  url.searchParams.delete(QUERY_PARAM);
+  if (url.href === window.location.href) return;
+  if (replace) window.history.replaceState(window.history.state, '', url);
+  else window.history.pushState(null, '', url);
 }

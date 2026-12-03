@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/api';
 import { queryId, queryResult, queryStatus } from '../../api/__tests__/fixtures';
 import { SearchPage } from './SearchPage';
-import { clearQueryCookie, readQueryCookie, saveQueryCookie } from '../../lib/query-cookie';
+import { clearQueryCookie, readQueryCookie } from '../../lib/query-cookie';
 import { cityRepository } from '../../services/city-repository';
 
 const mock = new MockAdapter(api);
@@ -16,9 +16,15 @@ const statusPath = `/queries/${queryId}`;
 afterEach(() => {
   cleanup();
   clearQueryCookie();
+  localStorage.clear();
+  window.history.replaceState(null, '', '/');
   mock.reset();
   vi.restoreAllMocks();
 });
+
+function saveQueryCookie(id: string) {
+  document.cookie = `ubas_query_id=${id}; Path=/`;
+}
 
 async function selectCity(label: string, query: string, cityName: string) {
   const input = screen.getByRole('combobox', { name: label });
@@ -61,7 +67,7 @@ describe('SearchPage backend integration', () => {
     readyResult();
     await startSearch();
     await screen.findByText('Найденные маршруты (1)');
-    expect(readQueryCookie()).toBe(queryId);
+    expect(window.location.pathname).toBe(`/${queryId}`);
     cleanup();
     render(
       <StrictMode>
@@ -89,7 +95,7 @@ describe('SearchPage backend integration', () => {
     expect(mock.history.post).toHaveLength(0);
   });
 
-  it('clears only the query cookie and allows a new submission', async () => {
+  it('migrates the old cookie and keeps the query in the tabs when starting a new search', async () => {
     document.cookie = 'theme=dark; Path=/';
     saveQueryCookie(queryId);
     readyResult();
@@ -98,17 +104,25 @@ describe('SearchPage backend integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Новый поиск' }));
     expect(readQueryCookie()).toBeNull();
     expect(document.cookie).toContain('theme=dark');
+    expect(window.location.pathname).toBe('/');
+    expect(screen.getByRole('link', { name: /Запрос .*Готово/ })).toHaveAttribute(
+      'href',
+      `/${queryId}`,
+    );
     expect(screen.queryByText('Найденные маршруты (1)')).toBeNull();
     await selectCity('Откуда', 'Москва', 'Москва');
     await selectCity('Куда', 'Токио', 'Токио');
     fireEvent.click(screen.getByRole('button', { name: 'Найти билеты' }));
     await screen.findByText('Найденные маршруты (1)');
     expect(mock.history.post).toHaveLength(1);
-    expect(readQueryCookie()).toBe(queryId);
+    expect(window.location.pathname).toBe(`/${queryId}`);
+    expect(
+      screen.getByRole('navigation', { name: 'Запросы поиска' }).querySelectorAll('a'),
+    ).toHaveLength(1);
     document.cookie = 'theme=; Path=/; Max-Age=0';
   });
 
-  it('ignores a late restored result after the user starts a new search', async () => {
+  it('finishes a late restored result in the background without changing the new-search view', async () => {
     saveQueryCookie(queryId);
     readyResult();
     let finish!: (reply: [number, typeof queryResult]) => void;
@@ -122,15 +136,18 @@ describe('SearchPage backend integration', () => {
     await waitFor(() => expect(finish).toBeDefined());
     const pending = mock.history.get.at(-1)!;
     fireEvent.click(screen.getByRole('button', { name: 'Новый поиск' }));
-    expect(pending.signal?.aborted).toBe(true);
+    expect(pending.signal?.aborted).toBe(false);
     finish([200, queryResult]);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(readQueryCookie()).toBeNull();
     expect(screen.queryByText('Найденные маршруты (1)')).toBeNull();
     expect(screen.getByRole('button', { name: 'Найти билеты' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('link', { name: /Запрос / }));
+    await screen.findByText('Найденные маршруты (1)');
+    expect(mock.history.get.filter((call) => call.url?.endsWith('/result'))).toHaveLength(1);
   });
 
-  it('does not recreate the cookie when creation finishes after a reset', async () => {
+  it('does not add an aborted submission to the history', async () => {
     let finish!: (reply: [number, object]) => void;
     mock.onPost('/queries').reply(
       () =>
@@ -143,7 +160,7 @@ describe('SearchPage backend integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Новый поиск' }));
     finish([202, { query_id: queryId, status: 'queued', reused: false }]);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(readQueryCookie()).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Запросы поиска' })).toBeNull();
     expect(mock.history.get).toHaveLength(0);
   });
 
@@ -153,7 +170,10 @@ describe('SearchPage backend integration', () => {
     readyResult();
     render(<SearchPage />);
     await screen.findByText('Network Error');
-    expect(readQueryCookie()).toBe(queryId);
+    expect(screen.getByRole('link', { name: /Запрос .*Сбой загрузки/ })).toHaveAttribute(
+      'href',
+      `/${queryId}`,
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Повторить загрузку' }));
     await screen.findByText('Найденные маршруты (1)');
     expect(mock.history.post).toHaveLength(0);
