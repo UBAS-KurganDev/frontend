@@ -90,6 +90,73 @@ test('tracks multiple searches while switching tabs and reopens them by UUID', a
   );
 });
 
+test('removes search tabs from history and stops polling a removed search', async ({ page }) => {
+  const pendingId = '516a021d-f8f2-4c33-9326-3f281665f680';
+  const lastId = '3b98d6a8-bad4-43dc-85fb-1d3d89285ff5';
+  let pendingPolls = 0;
+  await page.clock.install();
+  await page.route(`**/api/v1/queries/${pendingId}`, (route) => {
+    pendingPolls += 1;
+    return route.fulfill({ json: { ...queryStatus, query_id: pendingId, status: 'running' } });
+  });
+  for (const id of [queryId, lastId]) {
+    await page.route(`**/api/v1/queries/${id}`, (route) =>
+      route.fulfill({
+        json: { ...queryStatus, query_id: id, status: 'completed', result_available: true },
+      }),
+    );
+    await page.route(`**/api/v1/queries/${id}/result`, (route) =>
+      route.fulfill({ json: { ...queryResult, query_id: id } }),
+    );
+  }
+
+  await page.goto('/');
+  await page.evaluate(
+    ({ pendingId, queryId, lastId }) => {
+      localStorage.setItem(
+        'ubas_search_history',
+        JSON.stringify([
+          { id: pendingId, status: 'queued' },
+          { id: queryId, status: 'completed' },
+          { id: lastId, status: 'completed' },
+        ]),
+      );
+    },
+    { pendingId, queryId, lastId },
+  );
+  await page.goto(`/${queryId}`);
+
+  const tabs = page.getByRole('navigation', { name: 'Запросы поиска' });
+  const pending = tabs.getByRole('link', { name: /516a021d/ });
+  const active = tabs.getByRole('link', { name: /123e4567/ });
+  const last = tabs.getByRole('link', { name: /3b98d6a8/ });
+  const remove = (id: string) =>
+    tabs.getByRole('button', { name: `Удалить вкладку «Запрос ${id.slice(0, 8)}»` });
+  await expect(pending).toContainText('В работе');
+  await remove(pendingId).click();
+  await expect(pending).toHaveCount(0);
+  await expect(page).toHaveURL(`/${queryId}`);
+  const pollsAtRemoval = pendingPolls;
+  await page.clock.fastForward(2500);
+  expect(pendingPolls).toBe(pollsAtRemoval);
+
+  await remove(queryId).press('Enter');
+  await expect(active).toHaveCount(0);
+  await expect(page).toHaveURL(`/${lastId}`);
+  await expect(last).toBeFocused();
+  await page.reload();
+  await expect(tabs.getByRole('link')).toHaveCount(1);
+  await expect(last).toHaveAttribute('aria-current', 'page');
+
+  await remove(lastId).click();
+  await expect(page).toHaveURL('/');
+  await expect(page.getByRole('button', { name: 'Найти билеты' })).toBeFocused();
+  await page.reload();
+  await expect(tabs).toHaveCount(0);
+  await page.goto(`/${queryId}`);
+  await expect(page.getByRole('heading', { name: 'Найденные маршруты (1)' })).toBeVisible();
+});
+
 test('shows a system notification after the open tab loads routes', async ({ context, page }) => {
   await context.grantPermissions(['notifications']);
   await page.addInitScript(() => {

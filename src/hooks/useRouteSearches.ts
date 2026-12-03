@@ -32,6 +32,7 @@ export function useRouteSearches() {
   const [initial] = useState(readInitialSearches);
   const [queryId, setQueryId] = useState(initial.queryId);
   const [searches, setSearches] = useState<TrackedSearch[]>(initial.history);
+  const savedSearches = useRef<SavedSearch[]>([]);
   const requests = useRef(new Map<string, AbortController>());
 
   const selectSearch = useCallback((id: string | null, replace = false) => {
@@ -48,13 +49,22 @@ export function useRouteSearches() {
 
   useEffect(() => {
     if (initial.queryId) writeQueryToUrl(initial.queryId, true);
-    const restoreLocation = () => selectSearch(readQueryFromUrl(), true);
-    window.addEventListener('popstate', restoreLocation);
-    return () => window.removeEventListener('popstate', restoreLocation);
-  }, [initial.queryId, selectSearch]);
+  }, [initial.queryId]);
 
   useEffect(() => {
-    if (searches.length && saveSearchHistory(searches) && initial.legacyId) clearQueryCookie();
+    const restoreLocation = () => {
+      const id = readQueryFromUrl();
+      selectSearch(searches.some((search) => search.id === id) ? id : null, true);
+    };
+    window.addEventListener('popstate', restoreLocation);
+    return () => window.removeEventListener('popstate', restoreLocation);
+  }, [searches, selectSearch]);
+
+  useEffect(() => {
+    if (saveSearchHistory(searches, savedSearches.current)) {
+      savedSearches.current = searches;
+      if (initial.legacyId) clearQueryCookie();
+    }
   }, [initial.legacyId, searches]);
 
   useEffect(() => {
@@ -151,6 +161,7 @@ export function useRouteSearches() {
 
   const addSearch = (response: SubmitQueryResponse, criteria: SearchCriteria) => {
     const id = response.query_id.toLowerCase();
+    savedSearches.current = savedSearches.current.filter((search) => search.id !== id);
     setSearches((previous) => {
       const existing = previous.find((search) => search.id === id);
       return [
@@ -172,5 +183,17 @@ export function useRouteSearches() {
   const retrySearch = (id: string) =>
     updateSearch(id, (search) => ({ ...search, error: undefined }));
 
-  return { queryId, searches, selectSearch, addSearch, retrySearch };
+  const removeSearch = (id: string) => {
+    const index = searches.findIndex((search) => search.id === id);
+    if (index === -1) return null;
+
+    const neighbor = searches[index + 1]?.id ?? searches[index - 1]?.id ?? null;
+    requests.current.get(id)?.abort();
+    requests.current.delete(id);
+    setSearches((previous) => previous.filter((search) => search.id !== id));
+    if (queryId === id) selectSearch(neighbor, true);
+    return neighbor;
+  };
+
+  return { queryId, searches, selectSearch, addSearch, retrySearch, removeSearch };
 }

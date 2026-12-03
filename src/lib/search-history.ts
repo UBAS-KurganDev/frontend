@@ -70,18 +70,25 @@ export function readSearchHistory(): SavedSearch[] {
   }
 }
 
-export function saveSearchHistory(searches: SavedSearch[]): boolean {
+export function saveSearchHistory(searches: SavedSearch[], previous: SavedSearch[]): boolean {
   try {
-    const previous = readSearchHistory();
+    const stored = new Map(readSearchHistory().map((search) => [search.id, search]));
     const previousById = new Map(previous.map((search) => [search.id, search]));
-    const saved = new Map<string, SavedSearch>();
+    const saved: SavedSearch[] = [];
     for (const { id, status, criteria } of searches) {
-      saved.set(id, { id, status, criteria: criteria ?? previousById.get(id)?.criteria });
+      const current = stored.get(id);
+      const prior = previousById.get(id);
+      // Another browser tab may have removed a previously saved search.
+      if (!current && prior) continue;
+      saved.push(
+        current && prior?.status === status && prior.criteria === criteria
+          ? current
+          : { id, status, criteria: criteria ?? current?.criteria },
+      );
+      stored.delete(id);
     }
-    for (const search of previous) {
-      if (!saved.has(search.id)) saved.set(search.id, search);
-    }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([...saved.values()]));
+    for (const { id } of previous) stored.delete(id);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify([...saved, ...stored.values()]));
     return true;
   } catch {
     return false;

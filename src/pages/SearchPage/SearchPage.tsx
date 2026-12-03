@@ -30,7 +30,8 @@ const statusText = {
 };
 
 export const SearchPage: React.FC = () => {
-  const { queryId, searches, selectSearch, addSearch, retrySearch } = useRouteSearches();
+  const { queryId, searches, selectSearch, addSearch, retrySearch, removeSearch } =
+    useRouteSearches();
   const [origin, setOrigin] = useState<CityOption | null>(null);
   const [destination, setDestination] = useState<CityOption | null>(null);
   const [dateFrom, setDateFrom] = useState(() => format(new Date(), 'yyyy-MM-dd'));
@@ -41,6 +42,8 @@ export const SearchPage: React.FC = () => {
     null,
   );
   const submissionRef = useRef<AbortController | null>(null);
+  const newSearchButtonRef = useRef<HTMLButtonElement>(null);
+  const submitButtonRef = useRef<HTMLButtonElement>(null);
   const selectionTriggerRef = useRef<HTMLElement | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
 
@@ -81,6 +84,16 @@ export const SearchPage: React.FC = () => {
     setSubmitting(false);
     setFormError(null);
     handleSelect(null);
+  };
+
+  const handleRemove = (id: string) => {
+    const neighbor = removeSearch(id);
+    requestAnimationFrame(() => {
+      const target = neighbor
+        ? document.getElementById(`search-tab-${neighbor}`)
+        : (newSearchButtonRef.current ?? submitButtonRef.current);
+      target?.focus();
+    });
   };
 
   const handleSearch = async (e: React.FormEvent) => {
@@ -140,6 +153,7 @@ export const SearchPage: React.FC = () => {
       {(searches.length > 0 || submitting) && (
         <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
           <Button
+            ref={newSearchButtonRef}
             type="button"
             variant={queryId ? 'outline' : 'secondary'}
             onClick={handleNewSearch}
@@ -147,7 +161,12 @@ export const SearchPage: React.FC = () => {
             Новый поиск
           </Button>
           <div className="w-full min-w-0 sm:flex-1">
-            <SearchTabs searches={searches} queryId={queryId} onSelect={handleSelect} />
+            <SearchTabs
+              searches={searches}
+              queryId={queryId}
+              onSelect={handleSelect}
+              onRemove={handleRemove}
+            />
           </div>
         </div>
       )}
@@ -214,6 +233,7 @@ export const SearchPage: React.FC = () => {
               </div>
 
               <Button
+                ref={submitButtonRef}
                 type="submit"
                 size="lg"
                 className="h-11 w-full"
