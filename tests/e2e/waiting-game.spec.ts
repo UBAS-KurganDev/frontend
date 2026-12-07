@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
-import { queryId, queryResult, queryStatus } from '../../src/api/__tests__/fixtures';
+import { queryId, queryResult, queryStatus } from '@/api/__tests__/fixtures.ts';
 
 async function startSearch(page: Page) {
   await page.goto('/');
@@ -162,6 +162,27 @@ test('search failure does not remove the game or prevent another search', async 
   await page.getByRole('button', { name: 'Новый поиск', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Найти билеты', exact: true })).toBeEnabled();
   await expect(page.locator('iframe[title="Игра 2048"]')).toBeVisible();
+});
+
+test('starts, moves and restarts without crypto.randomUUID', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window.crypto, 'randomUUID', { value: undefined });
+    Math.random = () => 0;
+  });
+  await page.goto('/2048.html');
+  const start = page.getByRole('button', { name: 'Начать игру', exact: true });
+  const tiles = page.locator('[class*="_tile_"]');
+
+  await start.click();
+  await expect(tiles).toHaveCount(2);
+  await page.getByRole('group', { name: 'Поле 2048' }).focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(page.locator('[class*="_score_"] > div')).toHaveText('4');
+
+  await page.getByRole('button', { name: 'Новая игра', exact: true }).click();
+  await start.click();
+  await expect(tiles).toHaveCount(2);
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 test('keeps the board alive when the next move arrives before delayed animation cleanup', async ({
