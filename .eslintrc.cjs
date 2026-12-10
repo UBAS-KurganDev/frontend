@@ -22,7 +22,7 @@ module.exports = {
   },
   overrides: [
     {
-      files: ['public/*.js'],
+      files: ['public/route-notifications.js'],
       parserOptions: { project: null },
       env: { serviceworker: true },
     },

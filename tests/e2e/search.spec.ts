@@ -318,7 +318,23 @@ test('searches by cities, uses Russian calendars, and opens route details', asyn
     date_to: '2026-11-09',
   });
   await expect(page.getByText('Пересадка не защищена перевозчиком.')).toBeVisible();
+  const searchWarnings = page.getByText('Предупреждения о поиске', { exact: true });
+  const demoNotice = page.getByText(
+    'Показаны демонстрационные данные, а не реальные предложения авиакомпаний.',
+  );
+  await expect(searchWarnings).toBeVisible();
+  await expect(demoNotice).toBeHidden();
+  const resultsBox = await page
+    .getByRole('region', { name: 'Найденные маршруты (1)' })
+    .boundingBox();
+  expect((await searchWarnings.boundingBox())!.y).toBeGreaterThan(
+    resultsBox!.y + resultsBox!.height,
+  );
+  await searchWarnings.press('Enter');
+  await expect(demoNotice).toBeVisible();
   await expect(page.getByText('synthetic_demo_data')).toHaveCount(0);
+  await searchWarnings.click();
+  await expect(demoNotice).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );

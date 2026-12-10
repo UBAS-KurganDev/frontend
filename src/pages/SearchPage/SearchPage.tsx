@@ -11,7 +11,14 @@ import { getApiErrorMessage } from '../../api/errors';
 import { mapRankedRouteToFlightRoute } from '../../adapters/route';
 import { useRouteSearches } from '../../hooks/useRouteSearches';
 import { SearchTabs } from '../../components/SearchTabs/SearchTabs';
-import { ArrowLeftRight, LoaderCircle, PlaneTakeoff, Search, SearchX } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  LoaderCircle,
+  PlaneTakeoff,
+  Search,
+  SearchX,
+} from 'lucide-react';
 import { format } from 'date-fns';
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert';
 import { Button } from '../../components/ui/button';
@@ -295,15 +302,10 @@ export const SearchPage: React.FC = () => {
         className="space-y-4 outline-none"
         aria-label="Результаты поиска"
       >
-        {!loading && result && !error && (
-          <div className="space-y-4">
-            {!result.complete && (
-              <Alert role="status">
-                <AlertDescription>Получены частичные результаты поиска.</AlertDescription>
-              </Alert>
-            )}
-            <WarningList warnings={result.warnings} />
-          </div>
+        {!loading && result && !error && !result.complete && (
+          <Alert role="status">
+            <AlertDescription>Получены частичные результаты поиска.</AlertDescription>
+          </Alert>
         )}
 
         {!loading && routes.length > 0 && (
@@ -336,6 +338,21 @@ export const SearchPage: React.FC = () => {
               </p>
             </CardContent>
           </Card>
+        )}
+
+        {!loading && !error && result?.warnings.some((warning) => warning.trim()) && (
+          <details key={queryId} className="group rounded-xl border bg-card text-card-foreground">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 text-sm font-medium focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+              Предупреждения о поиске
+              <ChevronDown
+                className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none"
+                aria-hidden="true"
+              />
+            </summary>
+            <div className="px-4 pb-4">
+              <WarningList warnings={result.warnings} />
+            </div>
+          </details>
         )}
       </div>
 
